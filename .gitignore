@@ -1,0 +1,9 @@
+.env
+cookies.txt
+youtube-cookies.txt
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+output/
+temp/

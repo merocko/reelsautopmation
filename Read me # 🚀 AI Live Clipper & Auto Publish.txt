@@ -4,43 +4,60 @@
 
 ## 1. Project Overview
 
-AI Live Clipper is a Python-based application that monitors live video streams, detects interesting moments using Google Gemini AI, automatically creates vertical short-form videos, and publishes approved clips to multiple social media platforms.
+AI Live Clipper is a Python-based project intended to detect interesting moments in live video, create vertical short-form videos, and publish approved clips to social media. The current CLI MVP captures a finite section of a local video or direct stream URL, analyzes it with Gemini, and saves clips for manual review.
 
-### Supported Platforms
+### Planned Publishing Platforms
 
 - YouTube Shorts
 - Instagram Reels
 - Facebook Reels
 - TikTok
 
-### Main Features
+### Planned Features
 
-- Real-time live stream ingestion using RTMP.
+- Live stream ingestion.
 - AI-powered highlight and viral moment detection.
 - Automatic 30–60 second clip generation.
 - Custom topic-based highlight detection.
 - Dynamic 9:16 video cropping.
-- Automatic subtitles and captions.
 - AI-generated hooks, titles, descriptions, and hashtags.
-- Optional background music removal using Demucs.
-- Automated social media publishing.
-- Publishing status and error tracking.
+- Automated social media publishing and status tracking.
 - Command-line configuration.
 
-## 2. Technology Stack
+### Current implementation
+
+The runnable MVP accepts a local video, a direct public stream URL that FFmpeg
+can read, or a supported YouTube/Dailymotion page URL resolved with yt-dlp. For a live
+source, it records the requested duration, asks Gemini to find highlights, and
+renders up to the requested number as 1080 × 1920 MP4s.
+Clip titles, hooks, timestamps, scores, and hashtags are written to
+`output/clips.json`. Publishing and subtitle generation are not implemented;
+clips must be reviewed and uploaded manually.
+
+The local web interface lets you submit a stream URL, choose capture and clip
+settings, track progress, and preview completed clips. It is available at
+`http://127.0.0.1:8000` after starting the web server.
+
+“Public” does not mean reusable: only process streams you own or have permission
+to record, edit, and publish. YouTube Live and Dailymotion pages, plus direct
+FFmpeg-compatible stream URLs, are supported; other platform page URLs are not
+guaranteed to work.
+Respect the source platform's terms and access controls.
+
+## 2. Planned Technology Stack
 
 | Technology | Purpose |
 |---|---|
-| Python 3.11+ | Main application |
-| Google Gemini API | Multimodal AI analysis |
+| Python 3.11+ | Application |
+| Google Gemini API | AI highlight analysis |
 | google-genai | Gemini SDK |
 | Pydantic | Structured JSON responses |
-| FFmpeg | Video processing |
-| MediaMTX | RTMP stream ingestion |
-| OpenCV | Visual analysis and framing |
-| yt-dlp | Supported video source downloads |
-| Demucs | Background music separation |
-| SQLite | Application database |
+| FFmpeg | Stream capture and video processing |
+| MediaMTX | Optional RTMP ingestion |
+| OpenCV | Optional visual analysis and framing |
+| yt-dlp | Optional supported video source resolution |
+| Demucs | Optional background music separation |
+| SQLite | Optional application database |
 | FastAPI | Optional management API |
 | GitHub Codespaces | Development environment |
 
@@ -118,6 +135,14 @@ Check FFmpeg:
 ffmpeg -version
 ```
 
+YouTube extraction also requires a JavaScript runtime to solve YouTube's
+challenge. Install Deno 2.3.0 or newer using the
+[official Deno instructions](https://docs.deno.com/runtime/getting_started/installation/)
+and confirm it is available with `deno --version`. If the installer does not
+add Deno to the current shell's `PATH`, run
+`export PATH="$HOME/.deno/bin:$PATH"` before starting the app. The
+`yt-dlp[default]` requirement installs yt-dlp's EJS challenge-solver scripts.
+
 ### Step 3: Create Python Environment
 
 ```bash
@@ -131,55 +156,35 @@ pip install --upgrade pip
 ### Step 4: Install Python Packages
 
 ```bash
-pip install \
-    google-genai \
-    pydantic \
-    python-dotenv \
-    ffmpeg-python \
-    opencv-python-headless \
-    yt-dlp \
-    fastapi \
-    uvicorn \
-    python-multipart \
-    requests \
-    APScheduler \
-    demucs
+pip install -r requirements.txt
 ```
 
 ## 5. Environment Configuration
 
-Create a `.env` file:
+Copy `.env.example` to `.env` and add your Gemini API key:
 
 ```env
 GEMINI_API_KEY=your_gemini_api_key
+GEMINI_MODEL=gemini-3.8-flash
+```
 
-GEMINI_MODEL=gemini-2.5-flash
+Optional YouTube Live authentication:
 
-YOUTUBE_CLIENT_ID=
-YOUTUBE_CLIENT_SECRET=
-
-META_APP_ID=
-META_APP_SECRET=
-
-TIKTOK_CLIENT_KEY=
-TIKTOK_CLIENT_SECRET=
-
-DATABASE_URL=sqlite:///clips.db
-
-OUTPUT_DIR=output
-TEMP_DIR=temp
-
-CLIP_MIN_DURATION=30
-CLIP_MAX_DURATION=60
-
-VIDEO_WIDTH=1080
-VIDEO_HEIGHT=1920
-
-ENABLE_MUSIC_REMOVAL=false
-AUTO_PUBLISH=false
+```env
+# Optional: authenticate yt-dlp for YouTube Live with one of these:
+# YOUTUBE_COOKIES_FILE=youtube-cookies.txt
+# YOUTUBE_COOKIES_FROM_BROWSER=chrome
 ```
 
 **Security:** Never commit `.env` to GitHub. Add it to `.gitignore` and use GitHub Codespaces Secrets for sensitive credentials.
+
+If yt-dlp reports that YouTube requires sign-in, set one cookie option above.
+For `YOUTUBE_COOKIES_FILE`, export your own signed-in YouTube cookies in
+Netscape format to `youtube-cookies.txt` (ignored by Git) or point to a
+private cookie file elsewhere. Alternatively, `YOUTUBE_COOKIES_FROM_BROWSER`
+can use a supported browser profile available on the machine running the app.
+Do not share or commit cookie files; cookies grant access to your account.
+Restart the app after changing `.env`.
 
 ## 6. Recommended Project Structure
 
@@ -187,7 +192,9 @@ AUTO_PUBLISH=false
 ai-live-clipper/
 │
 ├── app/
-│   ├── main.py
+│   ├── web.py
+│   ├── static/
+│   │   └── index.html
 │   ├── config.py
 │   │
 │   ├── ingestion/
@@ -336,42 +343,58 @@ pip install -r requirements.txt
 Start the application:
 
 ```bash
-python main.py
+python main.py --source sample.mp4 --topic "funny moments"
 ```
 
-Start optional FastAPI service:
+Start the local web interface:
 
 ```bash
-uvicorn app.main:app --host 0.0.0.0 --port 8000
+uvicorn app.web:app --host 127.0.0.1 --port 8000
 ```
 
-Example local video test:
+Open `http://127.0.0.1:8000` in your browser. The service reads `GEMINI_API_KEY`
+from the workspace `.env`, stores generated clips under `output/`, and supports
+one active job at a time. Keep it bound to `127.0.0.1`; do not expose this
+unauthenticated development interface to the public internet.
+Choose **Upload a video** to submit an MP4, MOV, MKV, WebM, AVI, M4V, MPEG, or
+MPG file (up to 1 GB) for highlight processing, or choose **Livestream URL** to
+capture a stream. The uploaded source is deleted after processing.
 
-```bash
-python main.py --input sample.mp4 --clips 5
-```
-
-Example topic-based processing:
+Create reels from a direct public live-stream URL (capture for 10 minutes):
 
 ```bash
 python main.py \
-    --input sample.mp4 \
+    --source "https://example.com/live/stream.m3u8" \
+    --duration 600 \
     --clips 5 \
     --topic "funny moments"
 ```
 
-Example live processing:
+Set `--output` to choose another output directory. Use `--min-clip-seconds`
+and `--max-clip-seconds` to change the accepted clip duration (15–60 seconds
+by default). FFmpeg and ffprobe must be installed and available on `PATH`.
 
 ```bash
-python main.py \
-    --source rtmp://localhost:1935/live/stream \
-    --clips 5 \
-    --auto-publish
+python -m unittest discover -s tests
 ```
 
-These commands define the intended interface; implement the corresponding argument handlers before using them.
+Direct live-stream URLs are supported. YouTube Live and Dailymotion page URLs
+are resolved with yt-dlp; other watch-page URLs, DRM-protected streams, or
+platform logins are not guaranteed to work. Processing runs after the requested
+capture ends; it is not continuous real-time clipping.
 
-## 12. Testing Requirements
+### Browser launcher extension
+
+Load the `browser-extension/` folder as an unpacked extension from
+`chrome://extensions` in a Chromium-based browser. The popup opens the supplied
+YouTube URL and the clipper in separate tabs, pre-filling the source URL. Use
+the app URL field for a Codespaces forwarded URL if the app is not available at
+`http://127.0.0.1:8000`.
+Review the URL, confirm recording rights, and submit the job in the clipper tab.
+The extension does not capture the browser tab or bypass YouTube access checks;
+YouTube URL processing still depends on yt-dlp being able to access the stream.
+
+## 12. Planned Testing Requirements
 
 - Test RTMP stream ingestion.
 - Test rolling buffer functionality.
@@ -407,6 +430,9 @@ A persistent server is necessary because Codespaces can stop or shut down when i
 ## 14. Important Limitations
 
 - Social platform publishing requires account eligibility and API approval.
+- Automated publishing is not yet implemented; generated clips require review and manual upload.
+- A public stream is not automatically licensed for reuse. Obtain permission and follow platform terms.
+- The MVP accepts direct stream URLs supported by FFmpeg and YouTube Live or Dailymotion page URLs; arbitrary watch pages are not supported.
 - TikTok public publishing may require an app audit.
 - Gemini analysis has usage-based API charges.
 - Copyright compliance must be checked separately.

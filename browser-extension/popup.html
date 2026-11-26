@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live Clipper Launcher</title>
+  <style>
+    body {
+      width: 300px;
+      margin: 0;
+      padding: 16px;
+      color: #f3f4f6;
+      background: #171a22;
+      font: 14px system-ui, sans-serif;
+    }
+    label { display: block; margin-bottom: 8px; font-weight: 600; }
+    input, button {
+      box-sizing: border-box;
+      width: 100%;
+      padding: 10px;
+      border: 1px solid #363b48;
+      border-radius: 8px;
+      font: inherit;
+    }
+    input { color: #f3f4f6; background: #11141b; }
+    button { margin-top: 12px; border: 0; color: white; background: #7967ff; cursor: pointer; }
+    #message { min-height: 18px; color: #c3c7d0; font-size: 12px; }
+    #message.error { color: #ffc0c8; }
+  </style>
+</head>
+<body>
+  <label for="live-url">YouTube Live URL</label>
+  <input id="live-url" type="url" required placeholder="https://www.youtube.com/live/…">
+  <label for="clipper-url" style="margin-top: 12px">Clipper app URL</label>
+  <input id="clipper-url" type="url" value="https://refactored-rotary-phone-77qpvj7gp7ghr9q5-8000.app.github.dev/">
+  <button id="open" type="button">Open stream and clipper</button>
+  <p id="message" role="status" aria-live="polite"></p>
+  <script src="popup.js"></script>
+</body>
+</html>
