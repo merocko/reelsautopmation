@@ -27,5 +27,8 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "zod": "^4.6.7"
+  },
+  "overrides": {
+    "string_decoder": "1.3.0"
   }
 }
