@@ -5,7 +5,8 @@
 
 [functions]
   node_bundler = "esbuild"
-  external_node_modules = ["express", "multer", "serverless-http", "dotenv", "@google/genai", "zod"]
+  external_node_modules = ["express", "multer", "serverless-http", "dotenv", "@google/genai", "zod", "ffmpeg-static"]
+  included_files = ["node_modules/ffmpeg-static/ffmpeg"]
 
 [[redirects]]
   from = "/api/*"

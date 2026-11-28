@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import ffmpegStatic from "ffmpeg-static";
 import {
   createPartFromUri,
   createUserContent,
@@ -10,6 +12,13 @@ import {
   Type,
 } from "@google/genai";
 import { z } from "zod";
+
+function getFfmpegPath(): string {
+  if (typeof ffmpegStatic === "string" && ffmpegStatic && fsSync.existsSync(ffmpegStatic)) {
+    return ffmpegStatic;
+  }
+  return "ffmpeg";
+}
 
 export const HighlightSchema = z.object({
   start: z.number().describe("Start time in seconds from the beginning of the video"),
@@ -133,37 +142,80 @@ function runCommand(
   });
 }
 
+function probeWithFfmpegStderr(ffmpegBin: string, filePath: string): Promise<number | null> {
+  return new Promise((resolve) => {
+    const child = spawn(ffmpegBin, ["-hide_banner", "-i", filePath], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+    }, 30_000);
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
+    child.on("close", () => {
+      clearTimeout(timer);
+      const match = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(stderr);
+      if (!match) {
+        resolve(null);
+        return;
+      }
+      const hours = Number(match[1]);
+      const minutes = Number(match[2]);
+      const seconds = Number(match[3]);
+      const total = hours * 3600 + minutes * 60 + seconds;
+      resolve(Number.isFinite(total) && total > 0 ? total : null);
+    });
+  });
+}
+
 export async function getVideoDuration(filePath: string): Promise<number> {
-  const result = await runCommand("ffprobe", [
-    "-v",
-    "error",
-    "-show_entries",
-    "format=duration:stream=duration",
-    "-of",
-    "json",
-    filePath,
-  ]);
+  try {
+    const result = await runCommand("ffprobe", [
+      "-v",
+      "error",
+      "-show_entries",
+      "format=duration:stream=duration",
+      "-of",
+      "json",
+      filePath,
+    ]);
 
-  const metadata = JSON.parse(result.stdout) as {
-    format?: { duration?: string | number };
-    streams?: Array<{ duration?: string | number }>;
-  };
+    const metadata = JSON.parse(result.stdout) as {
+      format?: { duration?: string | number };
+      streams?: Array<{ duration?: string | number }>;
+    };
 
-  const rawDurations: Array<string | number | undefined> = [
-    metadata.format?.duration,
-    ...(metadata.streams?.map((stream) => stream.duration) ?? []),
-  ];
+    const rawDurations: Array<string | number | undefined> = [
+      metadata.format?.duration,
+      ...(metadata.streams?.map((stream) => stream.duration) ?? []),
+    ];
 
-  const validDurations = rawDurations
-    .filter((value) => value !== undefined && value !== null && value !== "N/A")
-    .map((value) => Number(value))
-    .filter((value) => Number.isFinite(value) && value > 0);
+    const validDurations = rawDurations
+      .filter((value) => value !== undefined && value !== null && value !== "N/A")
+      .map((value) => Number(value))
+      .filter((value) => Number.isFinite(value) && value > 0);
 
-  if (validDurations.length > 0) {
-    return Math.max(...validDurations);
+    if (validDurations.length > 0) {
+      return Math.max(...validDurations);
+    }
+  } catch {
+    // ffprobe may not be installed in serverless environments (e.g. Netlify); fall back to ffmpeg.
   }
 
-  const progress = await runCommand("ffmpeg", [
+  const ffmpegBin = getFfmpegPath();
+  const headerDuration = await probeWithFfmpegStderr(ffmpegBin, filePath);
+  if (headerDuration !== null) {
+    return headerDuration;
+  }
+
+  const progress = await runCommand(ffmpegBin, [
     "-hide_banner",
     "-loglevel",
     "error",
@@ -310,7 +362,7 @@ export async function captureStream(
   }
 
   await runCommand(
-    "ffmpeg",
+    getFfmpegPath(),
     [
       "-nostdin",
       "-hide_banner",
@@ -493,7 +545,7 @@ async function renderClip(
   destination: string,
   highlight: Highlight,
 ): Promise<void> {
-  await runCommand("ffmpeg", [
+  await runCommand(getFfmpegPath(), [
     "-nostdin",
     "-hide_banner",
     "-loglevel",
