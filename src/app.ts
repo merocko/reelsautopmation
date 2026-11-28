@@ -3,7 +3,6 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import express, {
   type NextFunction,
@@ -20,9 +19,7 @@ import {
   YOUTUBE_HOSTS,
 } from "./clipper.js";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const ROOT_DIR = path.resolve(__dirname, "..");
+const ROOT_DIR = process.cwd();
 
 dotenv.config({ path: path.join(ROOT_DIR, ".env") });
 

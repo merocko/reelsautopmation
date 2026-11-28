@@ -172,9 +172,20 @@ async function ensureUserProfile(user: User): Promise<void> {
 
 export async function signInWithGoogle(): Promise<User> {
   const provider = new GoogleAuthProvider();
-  const result = await signInWithPopup(auth, provider);
-  await ensureUserProfile(result.user);
-  return result.user;
+  try {
+    const result = await signInWithPopup(auth, provider);
+    await ensureUserProfile(result.user);
+    return result.user;
+  } catch (error) {
+    const code = (error as { code?: string })?.code ?? "";
+    const message = error instanceof Error ? error.message : String(error);
+    if (code === "auth/unauthorized-domain" || message.includes("auth/unauthorized-domain")) {
+      throw new Error(
+        `Domain "${window.location.hostname}" is not authorized for Firebase Sign-In. Add "${window.location.hostname}" in Firebase Console → Authentication → Settings → Authorized domains (project ${firebaseConfig.projectId}).`,
+      );
+    }
+    throw error;
+  }
 }
 
 export async function signOutUser(): Promise<void> {
