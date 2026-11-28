@@ -1,0 +1,247 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedSignedIn() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidClipId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-\\.]+$');
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.email is string
+        && data.email.size() <= 254
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClipJob(data) {
+      return data.keys().hasAll([
+          'jobId',
+          'userId',
+          'sourceType',
+          'sourceLabel',
+          'topic',
+          'durationSeconds',
+          'clipCount',
+          'publishPlatforms',
+          'state',
+          'message',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'jobId',
+          'userId',
+          'sourceType',
+          'sourceLabel',
+          'topic',
+          'durationSeconds',
+          'clipCount',
+          'clipCountActual',
+          'publishPlatforms',
+          'state',
+          'message',
+          'error',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.jobId)
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.sourceType in ['stream', 'upload']
+        && data.sourceLabel is string
+        && data.sourceLabel.size() >= 1
+        && data.sourceLabel.size() <= 500
+        && data.topic is string
+        && data.topic.size() <= 200
+        && data.durationSeconds is int
+        && data.durationSeconds >= 0
+        && data.durationSeconds <= 21600
+        && data.clipCount is int
+        && data.clipCount >= 1
+        && data.clipCount <= 10
+        && (!('clipCountActual' in data) || (data.clipCountActual is int && data.clipCountActual >= 0 && data.clipCountActual <= 10))
+        && data.publishPlatforms is list
+        && data.publishPlatforms.size() <= 4
+        && data.publishPlatforms.hasOnly(['YouTube Shorts', 'Instagram Reels', 'Facebook Reels', 'TikTok'])
+        && data.state in ['queued', 'capturing', 'analyzing', 'rendering', 'completed', 'failed']
+        && data.message is string
+        && data.message.size() <= 500
+        && (!('error' in data) || (data.error is string && data.error.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClipItem(data) {
+      return data.keys().hasAll([
+          'clipId',
+          'jobId',
+          'userId',
+          'file',
+          'start',
+          'end',
+          'score',
+          'hook',
+          'reason',
+          'title',
+          'hashtags',
+          'url',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'clipId',
+          'jobId',
+          'userId',
+          'file',
+          'start',
+          'end',
+          'score',
+          'hook',
+          'reason',
+          'title',
+          'hashtags',
+          'url',
+          'createdAt'
+        ])
+        && isValidClipId(data.clipId)
+        && isValidId(data.jobId)
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.file is string
+        && data.file.size() >= 1
+        && data.file.size() <= 64
+        && (data.start is int || data.start is float)
+        && data.start >= 0
+        && (data.end is int || data.end is float)
+        && data.end > data.start
+        && data.score is int
+        && data.score >= 0
+        && data.score <= 100
+        && data.hook is string
+        && data.hook.size() <= 300
+        && data.reason is string
+        && data.reason.size() <= 500
+        && data.title is string
+        && data.title.size() <= 200
+        && data.hashtags is list
+        && data.hashtags.size() <= 15
+        && (data.hashtags.size() == 0 || (data.hashtags[0] is string && data.hashtags[0].size() <= 64))
+        && data.url is string
+        && data.url.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isParentJobOwner(jobId) {
+      return exists(/databases/$(database)/documents/clipJobs/$(jobId))
+        && get(/databases/$(database)/documents/clipJobs/$(jobId)).data.userId == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /clipJobs/{jobId} {
+      allow get: if isSignedIn() && isValidId(jobId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isVerifiedSignedIn()
+        && isValidId(jobId)
+        && isValidClipJob(incoming())
+        && incoming().jobId == jobId
+        && incoming().state == 'queued'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedSignedIn()
+        && isValidId(jobId)
+        && isValidClipJob(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().jobId == existing().jobId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && !(existing().state in ['completed', 'failed'])
+        && (
+          (incoming().state in ['queued', 'capturing', 'analyzing', 'rendering']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['state', 'message', 'updatedAt']))
+          || (incoming().state == 'completed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['state', 'message', 'clipCountActual', 'updatedAt']))
+          || (incoming().state == 'failed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['state', 'message', 'error', 'updatedAt']))
+        );
+      allow delete: if isVerifiedSignedIn() && isValidId(jobId) && existing().userId == request.auth.uid;
+
+      match /clips/{clipId} {
+        allow get: if isSignedIn()
+          && isValidId(jobId)
+          && isValidClipId(clipId)
+          && existing().userId == request.auth.uid
+          && isParentJobOwner(jobId);
+        allow list: if isSignedIn() && existing().userId == request.auth.uid;
+        allow create: if isVerifiedSignedIn()
+          && isValidId(jobId)
+          && isValidClipId(clipId)
+          && isValidClipItem(incoming())
+          && incoming().clipId == clipId
+          && incoming().jobId == jobId
+          && incoming().createdAt == request.time
+          && isParentJobOwner(jobId);
+        allow update: if false;
+        allow delete: if isVerifiedSignedIn()
+          && isValidId(jobId)
+          && isValidClipId(clipId)
+          && existing().userId == request.auth.uid
+          && isParentJobOwner(jobId);
+      }
+    }
+  }
+}

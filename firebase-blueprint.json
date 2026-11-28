@@ -1,0 +1,237 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile stored privately per user UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified user email address",
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "ClipJob": {
+      "title": "ClipJob",
+      "description": "A live stream capture or uploaded video highlight clipping job.",
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string",
+          "description": "Job identifier matching the server job UUID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["stream", "upload"],
+          "description": "Whether the job came from a stream URL or uploaded file"
+        },
+        "sourceLabel": {
+          "type": "string",
+          "description": "Stream URL or uploaded filename",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "topic": {
+          "type": "string",
+          "description": "Optional AI highlight topic preference",
+          "maxLength": 200
+        },
+        "durationSeconds": {
+          "type": "integer",
+          "description": "Requested capture duration in seconds"
+        },
+        "clipCount": {
+          "type": "integer",
+          "description": "Requested maximum number of clips"
+        },
+        "clipCountActual": {
+          "type": "integer",
+          "description": "Number of rendered clips created"
+        },
+        "publishPlatforms": {
+          "type": "array",
+          "description": "Selected social media publishing queue targets (max 4)"
+        },
+        "state": {
+          "type": "string",
+          "enum": ["queued", "capturing", "analyzing", "rendering", "completed", "failed"],
+          "description": "Current lifecycle state of the clipping job"
+        },
+        "message": {
+          "type": "string",
+          "description": "Human-readable status message",
+          "maxLength": 500
+        },
+        "error": {
+          "type": "string",
+          "description": "Error message if the job failed",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        }
+      },
+      "required": [
+        "jobId",
+        "userId",
+        "sourceType",
+        "sourceLabel",
+        "topic",
+        "durationSeconds",
+        "clipCount",
+        "publishPlatforms",
+        "state",
+        "message",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClipItem": {
+      "title": "ClipItem",
+      "description": "Metadata for an AI-selected vertical short-form clip produced by a job.",
+      "type": "object",
+      "properties": {
+        "clipId": {
+          "type": "string",
+          "description": "Clip identifier (e.g., reel-001)",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-\\.]+$"
+        },
+        "jobId": {
+          "type": "string",
+          "description": "Parent job identifier",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "file": {
+          "type": "string",
+          "description": "Rendered MP4 filename",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "start": {
+          "type": "number",
+          "description": "Start timestamp in seconds"
+        },
+        "end": {
+          "type": "number",
+          "description": "End timestamp in seconds"
+        },
+        "score": {
+          "type": "integer",
+          "description": "AI highlight score (0-100)"
+        },
+        "hook": {
+          "type": "string",
+          "description": "Opening hook text",
+          "maxLength": 300
+        },
+        "reason": {
+          "type": "string",
+          "description": "Reason Gemini selected the clip",
+          "maxLength": 500
+        },
+        "title": {
+          "type": "string",
+          "description": "Generated clip title",
+          "maxLength": 200
+        },
+        "hashtags": {
+          "type": "array",
+          "description": "Generated hashtags (max 15)"
+        },
+        "url": {
+          "type": "string",
+          "description": "Relative clip playback URL",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": [
+        "clipId",
+        "jobId",
+        "userId",
+        "file",
+        "start",
+        "end",
+        "score",
+        "hook",
+        "reason",
+        "title",
+        "hashtags",
+        "url",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile documents keyed by Firebase Auth UID."
+    },
+    "/clipJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/ClipJob" },
+      "description": "User-owned highlight clipping jobs and publishing queue selections."
+    },
+    "/clipJobs/{jobId}/clips/{clipId}": {
+      "schema": { "$ref": "#/entities/ClipItem" },
+      "description": "AI-detected vertical short-form clips belonging to a parent ClipJob."
+    }
+  }
+}

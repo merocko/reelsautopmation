@@ -1,0 +1,10 @@
+{
+  "name": "AI Live Clipper",
+  "description": "Upload a video or capture a public livestream, let AI identify highlights, and create vertical MP4 clips ready for review.",
+  "requestFramePermissions": [
+    "display-capture"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
