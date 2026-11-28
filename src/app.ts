@@ -40,7 +40,7 @@ const ACTIVE_STATES = new Set(["queued", "capturing", "analyzing", "rendering"])
 const CLIP_FILENAME = /^reel-\d{3}\.mp4$/;
 const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
 const MAX_UPLOAD_CHUNK_BYTES = isServerless
-  ? 4 * 1024 * 1024
+  ? 2 * 1024 * 1024
   : 5 * 1024 * 1024;
 const VIDEO_SUFFIXES = new Set([
   ".mp4",
@@ -138,6 +138,7 @@ interface Job {
   state: string;
   message: string;
   clips: ClipMetadata[];
+  clipDataUrls?: Record<string, string>;
   error: string | null;
 }
 
@@ -161,6 +162,7 @@ function jobResponse(job: Job) {
     clips: job.clips.map((clip) => ({
       ...clip,
       url: `/api/jobs/${job.jobId}/clips/${clip.file}`,
+      ...(job.clipDataUrls?.[clip.file] ? { dataUrl: job.clipDataUrls[clip.file] } : {}),
     })),
   };
 }
@@ -228,6 +230,30 @@ async function runJob(
       path.basename(source).startsWith("source.")
     ) {
       await fsp.unlink(source).catch(() => {});
+    }
+  }
+
+  if (isServerless && clips.length > 0) {
+    try {
+      const MAX_INLINE_RESPONSE_BYTES = 2_500_000;
+      const buffers: Array<{ file: string; buf: Buffer }> = [];
+      let totalBytes = 0;
+      for (const clip of clips) {
+        const buf = await fsp.readFile(path.join(job.outputDir, clip.file));
+        totalBytes += buf.length;
+        if (totalBytes > MAX_INLINE_RESPONSE_BYTES) {
+          buffers.length = 0;
+          break;
+        }
+        buffers.push({ file: clip.file, buf });
+      }
+      if (buffers.length > 0) {
+        job.clipDataUrls = Object.fromEntries(
+          buffers.map(({ file, buf }) => [file, `data:video/mp4;base64,${buf.toString("base64")}`]),
+        );
+      }
+    } catch {
+      // Ignore inline encoding failure and fall back to /api/jobs/:id/clips/:file
     }
   }
 
@@ -320,6 +346,14 @@ apiRouter.post("/jobs", async (req: Request, res: Response, next: NextFunction) 
       res.status(422).json({
         detail:
           "YouTube page links must use browser recording. Refresh the app, open the stream popup, then select its tab in the browser recording prompt.",
+      });
+      return;
+    }
+
+    if (isServerless) {
+      res.status(422).json({
+        detail:
+          "Server-side livestream capture requires at least 30 seconds and exceeds Netlify's 10–26s function limit. Use Upload a video (short clips) or YouTube browser recording on Netlify, or run the Node.js server directly.",
       });
       return;
     }

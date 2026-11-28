@@ -14,6 +14,14 @@ import {
 } from "@google/genai";
 import { z } from "zod";
 
+const isServerless = Boolean(
+  process.env.NETLIFY ||
+    process.env.AWS_LAMBDA_FUNCTION_NAME ||
+    process.env.LAMBDA_TASK_ROOT,
+);
+
+const INLINE_VIDEO_MAX_BYTES = 10 * 1024 * 1024;
+
 function getFfmpegPath(): string {
   if (typeof ffmpegStatic === "string" && ffmpegStatic && fsSync.existsSync(ffmpegStatic)) {
     return ffmpegStatic;
@@ -177,41 +185,43 @@ function probeWithFfmpegStderr(ffmpegBin: string, filePath: string): Promise<num
 }
 
 export async function getVideoDuration(filePath: string): Promise<number> {
-  try {
-    const result = await runCommand(
-      "ffprobe",
-      [
-        "-v",
-        "error",
-        "-show_entries",
-        "format=duration:stream=duration",
-        "-of",
-        "json",
-        filePath,
-      ],
-      30_000,
-    );
+  if (!isServerless) {
+    try {
+      const result = await runCommand(
+        "ffprobe",
+        [
+          "-v",
+          "error",
+          "-show_entries",
+          "format=duration:stream=duration",
+          "-of",
+          "json",
+          filePath,
+        ],
+        30_000,
+      );
 
-    const metadata = JSON.parse(result.stdout) as {
-      format?: { duration?: string | number };
-      streams?: Array<{ duration?: string | number }>;
-    };
+      const metadata = JSON.parse(result.stdout) as {
+        format?: { duration?: string | number };
+        streams?: Array<{ duration?: string | number }>;
+      };
 
-    const rawDurations: Array<string | number | undefined> = [
-      metadata.format?.duration,
-      ...(metadata.streams?.map((stream) => stream.duration) ?? []),
-    ];
+      const rawDurations: Array<string | number | undefined> = [
+        metadata.format?.duration,
+        ...(metadata.streams?.map((stream) => stream.duration) ?? []),
+      ];
 
-    const validDurations = rawDurations
-      .filter((value) => value !== undefined && value !== null && value !== "N/A")
-      .map((value) => Number(value))
-      .filter((value) => Number.isFinite(value) && value > 0);
+      const validDurations = rawDurations
+        .filter((value) => value !== undefined && value !== null && value !== "N/A")
+        .map((value) => Number(value))
+        .filter((value) => Number.isFinite(value) && value > 0);
 
-    if (validDurations.length > 0) {
-      return Math.max(...validDurations);
+      if (validDurations.length > 0) {
+        return Math.max(...validDurations);
+      }
+    } catch {
+      // ffprobe may not be installed in serverless environments; fall back to ffmpeg.
     }
-  } catch {
-    // ffprobe may not be installed in serverless environments (e.g. Netlify); fall back to ffmpeg.
   }
 
   const ffmpegBin = getFfmpegPath();
@@ -423,14 +433,27 @@ async function analyzeVideo(
 ): Promise<Highlight[]> {
   const ext = path.extname(filePath).toLowerCase();
   const mimeType = VIDEO_MIME_TYPES[ext] ?? "video/mp4";
+  const fileStat = await fs.stat(filePath);
 
-  options.statusCallback?.("analyzing", "Uploading video to Gemini for highlight analysis.");
-  let uploaded = await ai.files.upload({
-    file: filePath,
-    config: { mimeType },
-  });
+  let uploaded: { name?: string; uri?: string; mimeType?: string; state?: FileState } | null = null;
+  let videoPart: ReturnType<typeof createPartFromUri> | { inlineData: { mimeType: string; data: string } };
 
-  try {
+  if (fileStat.size > 0 && fileStat.size <= INLINE_VIDEO_MAX_BYTES) {
+    options.statusCallback?.("analyzing", "Identifying highlight moments with Gemini.");
+    const videoBuffer = await fs.readFile(filePath);
+    videoPart = {
+      inlineData: {
+        mimeType,
+        data: videoBuffer.toString("base64"),
+      },
+    };
+  } else {
+    options.statusCallback?.("analyzing", "Uploading video to Gemini for highlight analysis.");
+    uploaded = await ai.files.upload({
+      file: filePath,
+      config: { mimeType },
+    });
+
     const deadline = Date.now() + 180_000;
     let notifiedProcessing = false;
     while (true) {
@@ -462,6 +485,10 @@ async function analyzeVideo(
     }
 
     options.statusCallback?.("analyzing", "Identifying highlight moments with Gemini.");
+    videoPart = createPartFromUri(uploaded.uri, uploaded.mimeType ?? mimeType);
+  }
+
+  try {
     const prompt =
       "Find distinct, self-contained, engaging moments suitable for vertical short-form " +
       "videos. Use timestamps in seconds from the start of the supplied video. Return " +
@@ -479,7 +506,6 @@ async function analyzeVideo(
       }
     }
 
-    const videoPart = createPartFromUri(uploaded.uri, uploaded.mimeType ?? mimeType);
     let responseText: string | undefined;
     let lastError: unknown = null;
 
@@ -555,7 +581,7 @@ async function analyzeVideo(
     const parsed = HighlightAnalysisSchema.parse(JSON.parse(responseText));
     return parsed.highlights;
   } finally {
-    if (uploaded.name) {
+    if (uploaded?.name) {
       await ai.files.delete({ name: uploaded.name }).catch(() => {});
     }
   }
@@ -566,6 +592,13 @@ async function renderClip(
   destination: string,
   highlight: Highlight,
 ): Promise<void> {
+  const vf = isServerless
+    ? "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280"
+    : "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920";
+  const preset = isServerless ? "ultrafast" : "veryfast";
+  const crf = isServerless ? "24" : "20";
+  const threadArgs = isServerless ? ["-threads", "2"] : [];
+
   await runCommand(getFfmpegPath(), [
     "-nostdin",
     "-hide_banner",
@@ -583,13 +616,14 @@ async function renderClip(
     "-map",
     "0:a?",
     "-vf",
-    "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
+    vf,
+    ...threadArgs,
     "-c:v",
     "libx264",
     "-preset",
-    "veryfast",
+    preset,
     "-crf",
-    "20",
+    crf,
     "-pix_fmt",
     "yuv420p",
     "-c:a",

@@ -330,10 +330,10 @@
         if (response.status === 413) {
           throw new Error("The tunnel or serverless gateway rejected a chunk as too large. Shorten the video or capture duration and try again.");
         }
-        if (response.status === 504) {
-          throw new Error("The serverless function timed out while processing this video (Netlify standard functions limit requests to 10–26s). Try a shorter video or run the Node.js server directly.");
+        if (response.status === 502 || response.status === 504) {
+          throw new Error(`The backend returned HTTP ${response.status} because the serverless function timed out or ran out of memory (Netlify limits requests to 10–26s and 1 GB RAM). Try a shorter video (< 10 MB) or run the Node.js server directly.`);
         }
-        throw new Error(`Expected a JSON response but received HTTP ${response.status}. Check the app connection and sign-in.`);
+        throw new Error(`Expected a JSON response but received HTTP ${response.status}. Check that the backend server or Netlify function is running.`);
       }
       return response.json();
     }
@@ -346,7 +346,7 @@
         const video = document.createElement("video");
         video.controls = true;
         video.preload = "metadata";
-        video.src = clip.url;
+        video.src = clip.dataUrl || clip.url;
         const copy = document.createElement("div");
         copy.className = "clip-copy";
         const title = document.createElement("h3");
