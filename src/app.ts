@@ -61,7 +61,7 @@ const ALLOWED_PLATFORMS = new Set([
 
 const JobOptionsSchema = z
   .object({
-    duration_seconds: z.number().int().min(30).max(21600).default(600),
+    duration_seconds: z.number().int().min(10).max(21600).default(600),
     clip_count: z.number().int().min(1).max(10).default(5),
     topic: z.string().max(200).default(""),
     min_clip_seconds: z.number().int().min(5).max(120).default(15),
@@ -353,7 +353,7 @@ apiRouter.post("/jobs", async (req: Request, res: Response, next: NextFunction) 
     if (isServerless) {
       res.status(422).json({
         detail:
-          "Server-side livestream capture requires at least 30 seconds and exceeds Netlify's 10–26s function limit. Use Upload a video (short clips) or YouTube browser recording on Netlify, or run the Node.js server directly.",
+          "Server-side livestream capture exceeds Netlify's 10–26s function limit. Use YouTube browser recording or Upload a video on Netlify, or run the Node.js server directly.",
       });
       return;
     }

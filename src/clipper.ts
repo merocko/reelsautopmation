@@ -272,17 +272,23 @@ export function selectHighlights(
 ): Highlight[] {
   const { videoDuration, clipCount, minClipDuration, maxClipDuration } = options;
 
-  const valid = highlights.filter((highlight) => {
-    const clipDuration = highlight.end - highlight.start;
-    return (
-      Number.isFinite(highlight.start) &&
-      Number.isFinite(highlight.end) &&
-      highlight.start >= 0 &&
-      highlight.end <= videoDuration &&
-      clipDuration >= minClipDuration &&
-      clipDuration <= maxClipDuration
-    );
-  });
+  const valid = highlights
+    .map((highlight) =>
+      highlight.end > videoDuration && highlight.end <= videoDuration + 1.0
+        ? { ...highlight, end: videoDuration }
+        : highlight,
+    )
+    .filter((highlight) => {
+      const clipDuration = highlight.end - highlight.start;
+      return (
+        Number.isFinite(highlight.start) &&
+        Number.isFinite(highlight.end) &&
+        highlight.start >= 0 &&
+        highlight.end <= videoDuration &&
+        clipDuration >= minClipDuration &&
+        clipDuration <= maxClipDuration
+      );
+    });
 
   const selected: Highlight[] = [];
   const sortedByScore = [...valid].sort((a, b) => b.score - a.score);
@@ -716,20 +722,28 @@ export async function makeReels(options: MakeReelsOptions): Promise<ClipMetadata
     }
 
     const videoDuration = await getVideoDuration(videoPath);
+    const effectiveMinClipDuration =
+      videoDuration <= 30
+        ? Math.min(minClipDuration, Math.max(3, Math.floor(videoDuration * 0.35)))
+        : Math.min(minClipDuration, Math.max(3, Math.floor(videoDuration)));
+    const effectiveMaxClipDuration = Math.max(
+      effectiveMinClipDuration,
+      Math.min(maxClipDuration, Math.ceil(videoDuration)),
+    );
     const ai = createGeminiClient(apiKey);
     const candidates = await analyzeVideo(ai, videoPath, {
       topic,
       model,
-      minClipDuration,
-      maxClipDuration,
+      minClipDuration: effectiveMinClipDuration,
+      maxClipDuration: effectiveMaxClipDuration,
       statusCallback,
     });
 
     const highlights = selectHighlights(candidates, {
       videoDuration,
       clipCount,
-      minClipDuration,
-      maxClipDuration,
+      minClipDuration: effectiveMinClipDuration,
+      maxClipDuration: effectiveMaxClipDuration,
     });
 
     if (highlights.length === 0) {

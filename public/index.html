@@ -57,6 +57,13 @@
     .field { margin-bottom: 19px; }
     .hint { margin: 7px 0 0; color: #858c9b; font-size: 12px; line-height: 1.45; }
     .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .duration-row { display: grid; grid-template-columns: 1fr 104px; gap: 8px; }
+    .duration-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .duration-presets button {
+      width: auto; border: 1px solid #363b48; border-radius: 8px; padding: 5px 9px;
+      background: #11141b; color: #a7adba; font-size: 11px; font-weight: 600;
+    }
+    .duration-presets button[aria-pressed="true"] { border-color: #9c85ff; background: #2a2440; color: #fff; }
     .mode-picker { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 20px; }
     .mode-picker button { border: 1px solid #363b48; background: #11141b; color: #a7adba; }
     .mode-picker button[aria-pressed="true"] { border-color: #9c85ff; background: #2a2440; color: #fff; }
@@ -158,8 +165,20 @@
           </div>
           <div class="grid-2">
             <div id="duration-field" class="field">
-              <label for="duration">Capture duration (minutes)</label>
-              <input id="duration" name="duration" type="number" min="1" max="360" step="1" value="10" required>
+              <label for="duration">Capture duration</label>
+              <div class="duration-row">
+                <input id="duration" name="duration" type="number" min="1" max="360" step="1" value="10" required>
+                <select id="duration-unit" name="duration_unit" aria-label="Capture duration unit">
+                  <option value="minutes" selected>minutes</option>
+                  <option value="seconds">seconds</option>
+                </select>
+              </div>
+              <div class="duration-presets" aria-label="Quick capture duration presets">
+                <button type="button" data-duration="25" data-unit="seconds" aria-pressed="false">25 sec</button>
+                <button type="button" data-duration="1" data-unit="minutes" aria-pressed="false">1 min</button>
+                <button type="button" data-duration="5" data-unit="minutes" aria-pressed="false">5 min</button>
+                <button type="button" data-duration="10" data-unit="minutes" aria-pressed="true">10 min</button>
+              </div>
             </div>
             <div class="field">
               <label for="count">Maximum clips</label>
@@ -301,6 +320,46 @@
     updateSubmitLabel();
     sourceInput.addEventListener("input", updateSubmitLabel);
 
+    const durationInput = document.querySelector("#duration");
+    const durationUnit = document.querySelector("#duration-unit");
+    const durationPresetButtons = [...document.querySelectorAll("[data-duration]")];
+
+    function getCaptureDurationSeconds() {
+      const raw = Number(durationInput.value);
+      return durationUnit.value === "seconds" ? Math.round(raw) : Math.round(raw * 60);
+    }
+
+    function syncDurationUi() {
+      const inSeconds = durationUnit.value === "seconds";
+      durationInput.min = inSeconds ? "10" : "1";
+      durationInput.max = inSeconds ? "21600" : "360";
+      for (const presetBtn of durationPresetButtons) {
+        const matches =
+          presetBtn.dataset.duration === durationInput.value &&
+          presetBtn.dataset.unit === durationUnit.value;
+        presetBtn.setAttribute("aria-pressed", String(matches));
+      }
+    }
+
+    durationUnit.addEventListener("change", () => {
+      const current = Number(durationInput.value) || 1;
+      if (durationUnit.value === "seconds") {
+        durationInput.value = String(Math.max(10, Math.min(21600, Math.round(current * 60))));
+      } else {
+        durationInput.value = String(Math.max(1, Math.min(360, Math.round(current / 60) || 1)));
+      }
+      syncDurationUi();
+    });
+    durationInput.addEventListener("input", syncDurationUi);
+    for (const presetBtn of durationPresetButtons) {
+      presetBtn.addEventListener("click", () => {
+        durationUnit.value = presetBtn.dataset.unit;
+        durationInput.value = presetBtn.dataset.duration;
+        syncDurationUi();
+      });
+    }
+    syncDurationUi();
+
     function setSourceMode(mode) {
       sourceMode = mode;
       const uploading = mode === "upload";
@@ -308,6 +367,7 @@
       uploadSource.hidden = !uploading;
       durationField.hidden = uploading;
       form.elements.source.required = !uploading;
+      form.elements.duration.required = !uploading;
       form.elements.file.required = uploading;
       for (const modeButton of modeButtons) {
         modeButton.setAttribute("aria-pressed", String(modeButton.dataset.mode === mode));
@@ -699,7 +759,7 @@
       }
       stopCaptureTimer = window.setTimeout(
         stopBrowserRecording,
-        Number(form.elements.duration.value) * 60 * 1000,
+        getCaptureDurationSeconds() * 1000,
       );
       captureControl.textContent = "Stop recording";
       captureControl.disabled = false;
@@ -808,7 +868,7 @@
           sourceType: "upload",
           sourceLabel: "youtube-live-capture.webm",
           topic: form.elements.topic.value.trim(),
-          durationSeconds: Number(form.elements.duration.value) * 60,
+          durationSeconds: getCaptureDurationSeconds(),
           clipCount: Number(form.elements.count.value),
           publishPlatforms: [...form.querySelectorAll('input[name="publish_platform"]:checked')].map((input) => input.value),
           message: job.message,
@@ -919,7 +979,7 @@
         } else {
           const payload = {
             source: form.elements.source.value.trim(),
-            duration_seconds: Number(form.elements.duration.value) * 60,
+            duration_seconds: getCaptureDurationSeconds(),
             clip_count: Number(form.elements.count.value),
             topic: form.elements.topic.value.trim(),
             confirm_rights: document.querySelector("#rights").checked,
@@ -938,7 +998,7 @@
           const sourceLabel = sourceMode === "upload"
             ? (form.elements.file.files[0]?.name || "Uploaded video")
             : form.elements.source.value.trim();
-          const durationSec = sourceMode === "upload" ? 0 : Number(form.elements.duration.value) * 60;
+          const durationSec = sourceMode === "upload" ? 0 : getCaptureDurationSeconds();
           await window.ClipperFirebase.createFirestoreJob({
             jobId: job.id,
             sourceType: sourceMode === "upload" ? "upload" : "stream",
