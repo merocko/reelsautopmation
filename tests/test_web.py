@@ -20,6 +20,14 @@ class CreateJobRequestTests(unittest.TestCase):
         self.assertEqual(request.duration_seconds, 600)
         self.assertTrue(request.confirm_rights)
 
+    def test_accepts_supported_publish_platforms(self) -> None:
+        request = CreateJobRequest(
+            source="https://example.com/live.m3u8",
+            confirm_rights=True,
+            publish_platforms=["YouTube Shorts", "TikTok", "YouTube Shorts"],
+        )
+        self.assertEqual(request.publish_platforms, ["YouTube Shorts", "TikTok"])
+
     def test_rejects_embedded_credentials_and_non_stream_schemes(self) -> None:
         for source in (
             "https://user:password@example.com/live.m3u8",
@@ -28,6 +36,18 @@ class CreateJobRequestTests(unittest.TestCase):
             with self.subTest(source=source):
                 with self.assertRaises(ValidationError):
                     CreateJobRequest(source=source, confirm_rights=True)
+
+    def test_web_job_rejects_youtube_page_links_for_browser_capture(self) -> None:
+        response = TestClient(app).post(
+            "/api/jobs",
+            json={
+                    "source": "https://www.youtube.com/watch?v=live-stream",
+                    "confirm_rights": True,
+            },
+        )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("browser recording", response.json()["detail"])
 
     def test_requires_rights_confirmation_and_valid_clip_duration_bounds(self) -> None:
         with self.assertRaises(ValidationError):
@@ -69,6 +89,24 @@ class ActiveJobTests(unittest.TestCase):
 
 
 class VideoUploadTests(unittest.TestCase):
+    def test_browser_webm_recording_can_be_uploaded(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            output_dir = Path(temp_dir)
+            with (
+                patch("app.web.OUTPUT_DIR", output_dir),
+                patch("app.web.get_analysis_config"),
+                patch("app.web.executor.submit") as submit,
+                patch.dict(jobs, {}, clear=True),
+            ):
+                response = TestClient(app).post(
+                    "/api/jobs/upload",
+                    files={"file": ("browser-capture.webm", b"video-data", "video/webm")},
+                    data={"confirm_rights": "true", "clip_count": "3"},
+                )
+
+                self.assertEqual(response.status_code, 202, response.text)
+                self.assertTrue(submit.call_args.args[3].endswith("source.webm"))
+
     def test_upload_enqueues_local_video_for_processing(self) -> None:
         with TemporaryDirectory() as temp_dir:
             output_dir = Path(temp_dir)

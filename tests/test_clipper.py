@@ -8,6 +8,7 @@ from app.clipper import (
     Highlight,
     capture_stream,
     get_analysis_config,
+    get_video_duration,
     select_highlights,
 )
 
@@ -38,6 +39,28 @@ class GeminiConfigTests(unittest.TestCase):
     def test_requires_gemini_api_key(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "GEMINI_API_KEY"):
             get_analysis_config()
+
+
+class VideoDurationTests(unittest.TestCase):
+    @patch("app.clipper._run")
+    def test_reads_duration_from_ffmpeg_when_webm_metadata_has_none(self, run) -> None:
+        run.side_effect = [
+            subprocess.CompletedProcess(
+                args=["ffprobe"],
+                returncode=0,
+                stdout='{"format": {}, "streams": [{"duration": "N/A"}]}',
+                stderr="",
+            ),
+            subprocess.CompletedProcess(
+                args=["ffmpeg"],
+                returncode=0,
+                stdout="out_time_us=123000000\nprogress=end\n",
+                stderr="",
+            ),
+        ]
+
+        self.assertEqual(get_video_duration(Path("recording.webm")), 123)
+        self.assertEqual(run.call_args_list[1].args[0][0], "ffmpeg")
 
 
 class SelectHighlightsTests(unittest.TestCase):

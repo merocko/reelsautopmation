@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse
 from google.genai import errors as genai_errors
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from app.clipper import get_analysis_config, make_reels
+from app.clipper import YOUTUBE_HOSTS, get_analysis_config, make_reels
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -41,6 +41,7 @@ class JobOptions(BaseModel):
     min_clip_seconds: int = Field(default=15, ge=5, le=120)
     max_clip_seconds: int = Field(default=60, ge=10, le=180)
     confirm_rights: bool
+    publish_platforms: list[str] = Field(default_factory=list, max_length=4)
 
     @field_validator("max_clip_seconds")
     @classmethod
@@ -56,6 +57,15 @@ class JobOptions(BaseModel):
         if not value:
             raise ValueError("Confirm that you have permission to record and publish this stream.")
         return value
+
+    @field_validator("publish_platforms")
+    @classmethod
+    def validate_publish_platforms(cls, value: list[str]) -> list[str]:
+        allowed = {"YouTube Shorts", "Instagram Reels", "Facebook Reels", "TikTok"}
+        invalid = sorted(set(value) - allowed)
+        if invalid:
+            raise ValueError(f"Unsupported publishing platform: {invalid[0]}.")
+        return list(dict.fromkeys(value))
 
 
 class CreateJobRequest(JobOptions):
@@ -138,6 +148,16 @@ def _run_job(
             ),
         )
         clips = json.loads((job.output_dir / "clips.json").read_text(encoding="utf-8"))
+        if request.publish_platforms:
+            queue = {
+                "status": "queued_for_manual_review",
+                "platforms": request.publish_platforms,
+                "clips": clips,
+            }
+            (job.output_dir / "publishing-queue.json").write_text(
+                json.dumps(queue, indent=2),
+                encoding="utf-8",
+            )
     except (genai_errors.APIError, OSError, RuntimeError, ValueError) as error:
         logger.error("Clip job %s failed: %s", job_id, error)
         with jobs_lock:
@@ -237,6 +257,15 @@ def _enqueue_job(
 def create_job(request: CreateJobRequest) -> dict:
     if any(character in request.source for character in ("\n", "\r")):
         raise HTTPException(status_code=422, detail="The stream URL is invalid.")
+    hostname = urlparse(request.source).hostname
+    if hostname and hostname.lower() in YOUTUBE_HOSTS:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "YouTube page links must use browser recording. Refresh the app, open the "
+                "stream popup, then select its tab in the browser recording prompt."
+            ),
+        )
     return _enqueue_job(
         request,
         source=request.source,
@@ -252,6 +281,7 @@ async def create_upload_job(
     min_clip_seconds: int = Form(default=15, ge=5, le=120),
     max_clip_seconds: int = Form(default=60, ge=10, le=180),
     confirm_rights: bool = Form(...),
+    publish_platforms: list[str] = Form(default_factory=list),
 ) -> dict:
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in VIDEO_SUFFIXES:
@@ -267,6 +297,7 @@ async def create_upload_job(
             min_clip_seconds=min_clip_seconds,
             max_clip_seconds=max_clip_seconds,
             confirm_rights=confirm_rights,
+            publish_platforms=publish_platforms,
         )
     except ValidationError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

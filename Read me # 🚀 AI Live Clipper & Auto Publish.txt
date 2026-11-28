@@ -36,7 +36,10 @@ clips must be reviewed and uploaded manually.
 
 The local web interface lets you submit a stream URL, choose capture and clip
 settings, track progress, and preview completed clips. It is available at
-`http://127.0.0.1:8000` after starting the web server.
+`http://127.0.0.1:8000` after starting the web server. For YouTube Live, the
+app opens the video in a popup and uses the browser's screen-sharing picker to
+record the selected tab or window. Select the YouTube surface and enable audio
+when prompted; browsers do not allow web pages to auto-select another tab.
 
 “Public” does not mean reusable: only process streams you own or have permission
 to record, edit, and publish. YouTube Live and Dailymotion pages, plus direct
@@ -383,16 +386,22 @@ are resolved with yt-dlp; other watch-page URLs, DRM-protected streams, or
 platform logins are not guaranteed to work. Processing runs after the requested
 capture ends; it is not continuous real-time clipping.
 
-### Browser launcher extension
+### Web app YouTube recording
 
-Load the `browser-extension/` folder as an unpacked extension from
-`chrome://extensions` in a Chromium-based browser. The popup opens the supplied
-YouTube URL and the clipper in separate tabs, pre-filling the source URL. Use
-the app URL field for a Codespaces forwarded URL if the app is not available at
-`http://127.0.0.1:8000`.
-Review the URL, confirm recording rights, and submit the job in the clipper tab.
-The extension does not capture the browser tab or bypass YouTube access checks;
-YouTube URL processing still depends on yt-dlp being able to access the stream.
+Enter a YouTube Live URL and submit it once to open the stream popup. After
+playback is ready (and any ad has been skipped manually), submit again and
+choose the YouTube tab or popup window in the browser's recording picker.
+Enable audio sharing when prompted and drag to select the video area; recording
+then starts automatically. The app records the selected area at up to 30 FPS
+with a 6 Mbps video target, uploads automatically when it stops, and continues
+into highlight processing.
+The browser requires explicit surface selection; the web app cannot choose
+another tab or skip YouTube ads automatically. Recording captures only content
+the browser can play and does not bypass sign-in, DRM, or platform access
+controls.
+
+The optional `browser-extension/` launcher still opens YouTube and pre-fills
+the app URL; recording starts from the web app, not the extension.
 
 ## 12. Planned Testing Requirements
 

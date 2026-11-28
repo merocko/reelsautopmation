@@ -50,6 +50,7 @@
     .mode-picker { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 20px; }
     .mode-picker button { border: 1px solid #363b48; background: #11141b; color: #a7adba; }
     .mode-picker button[aria-pressed="true"] { border-color: #9c85ff; background: #2a2440; color: #fff; }
+    .mode-picker button:not([aria-pressed="true"]) { cursor: pointer; }
     .rights { display: flex; align-items: flex-start; gap: 10px; margin: 22px 0; color: #c3c7d0; font-size: 13px; line-height: 1.5; }
     .rights input { width: 16px; height: 16px; margin: 1px 0 0; accent-color: #957cff; flex: none; }
     button {
@@ -59,10 +60,24 @@
     }
     button:disabled { opacity: .58; cursor: wait; }
     .notice { margin: 14px 0 0; color: #838b99; font-size: 11px; line-height: 1.5; text-align: center; }
+    .publish-panel { margin: 20px 0; border: 1px solid #343844; border-radius: 12px; padding: 15px; background: #11141b; }
+    .publish-panel > label { margin-bottom: 11px; }
+    .publish-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .platform-option { display: flex; align-items: center; gap: 9px; margin: 0; border: 1px solid #303541; border-radius: 9px; padding: 10px; color: #cbd0da; font-size: 12px; cursor: pointer; }
+    .platform-option:has(input:checked) { border-color: #957cff; background: #292440; color: #fff; }
+    .platform-option input { width: 15px; height: 15px; margin: 0; accent-color: #957cff; }
     .message { margin-top: 14px; border-radius: 9px; padding: 11px 13px; background: #222632; color: #d3d6df; font-size: 13px; line-height: 1.5; }
     .message.error { background: #3a2027; color: #ffc0c8; }
     .progress { height: 6px; margin-top: 14px; overflow: hidden; border-radius: 9px; background: #303440; }
     .progress span { display: block; height: 100%; width: 10%; border-radius: inherit; background: #a78bfa; transition: width .3s ease; }
+    .capture-stage { margin-top: 18px; }
+    .capture-preview { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; background: #050608; touch-action: none; }
+    .capture-preview video, .capture-preview canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .capture-preview video { object-fit: contain; }
+    .capture-preview canvas { cursor: crosshair; touch-action: none; }
+    .capture-actions { display: flex; gap: 10px; margin-top: 12px; }
+    .capture-actions button { flex: 1; }
+    .capture-actions .secondary { background: #363b48; }
     .results { margin-top: 35px; }
     .results h2 { margin-bottom: 6px; font-size: 22px; }
     .results-intro { margin: 0 0 18px; color: #9ba2b0; font-size: 13px; }
@@ -80,6 +95,7 @@
       h1 { margin-top: 38px; }
       .layout { grid-template-columns: 1fr; }
       .side-card { order: 2; }
+      .publish-grid { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -102,7 +118,7 @@
           <div id="stream-source" class="field">
             <label for="source">Public livestream URL</label>
             <input id="source" name="source" type="url" required maxlength="2048" placeholder="https://www.youtube.com/live/…">
-            <p class="hint">Supports YouTube Live and Dailymotion pages, plus direct HTTP(S), RTMP(S), or RTSP stream URLs.</p>
+            <p class="hint">YouTube links open and recording starts automatically after you choose the YouTube tab/window and enable audio in the browser prompt. Direct stream URLs and Dailymotion pages use server-side capture.</p>
           </div>
           <div id="upload-source" class="field" hidden>
             <label for="video-file">Video file</label>
@@ -126,15 +142,36 @@
             <label for="topic">What should AI look for? <span class="hint">(optional)</span></label>
             <input id="topic" name="topic" maxlength="200" placeholder="e.g. funny reactions, key moments, gameplay">
           </div>
+          <div class="publish-panel">
+            <label>Publishing queue <span class="hint">(optional)</span></label>
+            <div class="publish-grid">
+              <label class="platform-option"><input type="checkbox" name="publish_platform" value="YouTube Shorts">YouTube Shorts</label>
+              <label class="platform-option"><input type="checkbox" name="publish_platform" value="Instagram Reels">Instagram Reels</label>
+              <label class="platform-option"><input type="checkbox" name="publish_platform" value="Facebook Reels">Facebook Reels</label>
+              <label class="platform-option"><input type="checkbox" name="publish_platform" value="TikTok">TikTok</label>
+            </div>
+            <p class="hint">Creates a publishing manifest for selected platforms. Automatic posting requires each platform's official API credentials.</p>
+          </div>
           <label class="rights">
             <input id="rights" type="checkbox" required>
             <span>I have permission to record, edit, and publish this stream. Public availability alone does not grant those rights.</span>
           </label>
           <button id="submit" type="submit">Create highlight clips</button>
-          <p class="notice">Clips are saved locally for review. This app does not publish to social platforms.</p>
+          <p class="notice">Clips are saved locally for review. Publishing APIs must be connected separately.</p>
         </form>
         <div id="status" class="message" role="status" aria-live="polite" hidden></div>
         <div id="progress" class="progress" hidden><span></span></div>
+        <div id="capture-stage" class="capture-stage" hidden>
+          <p class="hint">Recording starts automatically over the full shared frame. Skip ads manually in the YouTube popup first.</p>
+          <div id="capture-preview" class="capture-preview">
+            <video id="capture-video" autoplay muted playsinline></video>
+            <canvas id="selection-canvas" aria-label="Drag to select the video area to record"></canvas>
+          </div>
+          <div class="capture-actions">
+            <button id="capture-control" type="button" disabled>Stop recording</button>
+            <button id="cancel-capture" class="secondary" type="button">Cancel</button>
+          </div>
+        </div>
       </section>
 
       <aside class="side-card">
@@ -166,11 +203,65 @@
     const streamSource = document.querySelector("#stream-source");
     const uploadSource = document.querySelector("#upload-source");
     const durationField = document.querySelector("#duration-field");
+    const sourceInput = document.querySelector("#source");
+    const captureStage = document.querySelector("#capture-stage");
+    const capturePreview = document.querySelector("#capture-preview");
+    const captureVideo = document.querySelector("#capture-video");
+    const selectionCanvas = document.querySelector("#selection-canvas");
+    const captureControl = document.querySelector("#capture-control");
+    const cancelCapture = document.querySelector("#cancel-capture");
     const modeButtons = [...document.querySelectorAll("[data-mode]")];
+    const youtubeHosts = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"]);
+    let youtubePopup = null;
+    let openedYoutubeUrl = "";
+    let recorder = null;
+    let displayStream = null;
+    let recordingStream = null;
+    let cropStream = null;
+    let cropCanvas = null;
+    let cropContext = null;
+    let recordingChunks = [];
+    let recordingBytes = 0;
+    let stopCaptureTimer = null;
+    let cropFrame = 0;
+    let drawingCrop = false;
+    let selectedRegion = null;
+    let selectionStart = null;
+
+    function closeYoutubePopup() {
+      if (youtubePopup && !youtubePopup.closed) youtubePopup.close();
+      youtubePopup = null;
+      openedYoutubeUrl = "";
+    }
     let sourceMode = "stream";
     const progressWidths = { queued: "10%", capturing: "30%", analyzing: "65%", rendering: "88%", completed: "100%", failed: "100%" };
-    const sourceFromQuery = new URLSearchParams(window.location.search).get("source");
+    const query = new URLSearchParams(window.location.search);
+    const sourceFromQuery = query.get("source");
+    const jobFromQuery = query.get("job");
     if (sourceFromQuery) form.elements.source.value = sourceFromQuery;
+
+    function getYoutubeUrl() {
+      try {
+        const url = new URL(sourceInput.value.trim());
+        return url.protocol === "https:" && youtubeHosts.has(url.hostname.toLowerCase())
+          && !url.username && !url.password ? url : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function updateSubmitLabel() {
+      if (recorder?.state === "recording") {
+        button.textContent = "Stop recording";
+      } else if (sourceMode === "stream" && getYoutubeUrl()) {
+        button.textContent = "Start browser recording";
+      } else {
+        button.textContent = "Create highlight clips";
+      }
+    }
+
+    updateSubmitLabel();
+    sourceInput.addEventListener("input", updateSubmitLabel);
 
     function setSourceMode(mode) {
       sourceMode = mode;
@@ -183,6 +274,7 @@
       for (const modeButton of modeButtons) {
         modeButton.setAttribute("aria-pressed", String(modeButton.dataset.mode === mode));
       }
+      updateSubmitLabel();
     }
 
     for (const modeButton of modeButtons) {
@@ -198,7 +290,7 @@
     async function readJsonResponse(response) {
       if (!response.headers.get("content-type")?.includes("application/json")) {
         if (response.status === 413) {
-          throw new Error("The server or Codespaces tunnel rejected this upload as too large. Try a smaller video.");
+          throw new Error("The Codespaces tunnel rejected a chunk as too large. Recording will retry with smaller chunks; if this continues, shorten the capture duration.");
         }
         throw new Error(`Expected a JSON response but received HTTP ${response.status}. Check the app connection and sign-in.`);
       }
@@ -256,6 +348,401 @@
       }
     }
 
+    function displayedVideoBounds() {
+      if (!captureVideo.videoWidth || !captureVideo.videoHeight) return null;
+      const width = capturePreview.clientWidth;
+      const height = capturePreview.clientHeight;
+      const scale = Math.min(width / captureVideo.videoWidth, height / captureVideo.videoHeight);
+      const displayWidth = captureVideo.videoWidth * scale;
+      const displayHeight = captureVideo.videoHeight * scale;
+      return {
+        x: (width - displayWidth) / 2,
+        y: (height - displayHeight) / 2,
+        width: displayWidth,
+        height: displayHeight,
+      };
+    }
+
+    function drawSelection() {
+      const context = selectionCanvas.getContext("2d");
+      const width = capturePreview.clientWidth;
+      const height = capturePreview.clientHeight;
+      const bounds = displayedVideoBounds();
+      context.clearRect(0, 0, width, height);
+      if (!bounds || !selectedRegion) return;
+
+      context.fillStyle = "rgba(0, 0, 0, 0.48)";
+      context.fillRect(bounds.x, bounds.y, bounds.width, bounds.height);
+      const selection = {
+        x: bounds.x + selectedRegion.x,
+        y: bounds.y + selectedRegion.y,
+        width: selectedRegion.width,
+        height: selectedRegion.height,
+      };
+      context.clearRect(selection.x, selection.y, selection.width, selection.height);
+      context.strokeStyle = "#ffffff";
+      context.lineWidth = 2;
+      context.strokeRect(selection.x, selection.y, selection.width, selection.height);
+    }
+
+    function resizeSelectionCanvas() {
+      const width = capturePreview.clientWidth;
+      const height = capturePreview.clientHeight;
+      const scale = window.devicePixelRatio || 1;
+      selectionCanvas.width = Math.round(width * scale);
+      selectionCanvas.height = Math.round(height * scale);
+      selectionCanvas.getContext("2d").setTransform(scale, 0, 0, scale, 0, 0);
+      drawSelection();
+    }
+
+    function selectionPoint(event) {
+      const canvasBounds = selectionCanvas.getBoundingClientRect();
+      const videoBounds = displayedVideoBounds();
+      if (!videoBounds) return null;
+      const x = event.clientX - canvasBounds.left - videoBounds.x;
+      const y = event.clientY - canvasBounds.top - videoBounds.y;
+      if (x < 0 || y < 0 || x > videoBounds.width || y > videoBounds.height) return null;
+      return { x, y };
+    }
+
+    selectionCanvas.addEventListener("pointerdown", (event) => {
+      const point = selectionPoint(event);
+      if (!point || recorder?.state === "recording") return;
+      selectionStart = point;
+      selectedRegion = { x: point.x, y: point.y, width: 0, height: 0 };
+      selectionCanvas.setPointerCapture(event.pointerId);
+      captureControl.disabled = true;
+      drawSelection();
+    });
+
+    selectionCanvas.addEventListener("pointermove", (event) => {
+      if (!selectionStart) return;
+      const bounds = displayedVideoBounds();
+      const canvasBounds = selectionCanvas.getBoundingClientRect();
+      const point = {
+        x: Math.max(0, Math.min(bounds.width, event.clientX - canvasBounds.left - bounds.x)),
+        y: Math.max(0, Math.min(bounds.height, event.clientY - canvasBounds.top - bounds.y)),
+      };
+      selectedRegion = {
+        x: Math.min(selectionStart.x, point.x),
+        y: Math.min(selectionStart.y, point.y),
+        width: Math.abs(point.x - selectionStart.x),
+        height: Math.abs(point.y - selectionStart.y),
+      };
+      drawSelection();
+    });
+
+    selectionCanvas.addEventListener("pointerup", () => {
+      selectionStart = null;
+      if (selectedRegion && selectedRegion.width >= 40 && selectedRegion.height >= 40) {
+        void beginSelectedRecording();
+      } else {
+        selectedRegion = null;
+        captureControl.disabled = true;
+      }
+      drawSelection();
+    });
+
+    selectionCanvas.addEventListener("pointercancel", () => {
+      selectionStart = null;
+      selectedRegion = null;
+      captureControl.disabled = true;
+      captureControl.textContent = "Stop recording";
+      drawSelection();
+    });
+    window.addEventListener("resize", () => {
+      if (!captureStage.hidden) resizeSelectionCanvas();
+    });
+
+    async function openCapturePicker() {
+      if (!navigator.mediaDevices?.getDisplayMedia) {
+        throw new Error("Browser tab recording is unavailable. Use a current Chrome or Edge browser over HTTPS or localhost.");
+      }
+      if (!window.MediaRecorder) {
+        throw new Error("This browser does not support recording the selected tab.");
+      }
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          displaySurface: "browser",
+          frameRate: { ideal: 30, max: 60 },
+        },
+        audio: true,
+        systemAudio: "include",
+        surfaceSwitching: "include",
+        selfBrowserSurface: "exclude",
+      });
+      if (stream.getAudioTracks().length === 0) {
+        stream.getTracks().forEach((track) => track.stop());
+        throw new Error("No audio was shared. Choose the YouTube tab and enable its audio in the browser share prompt.");
+      }
+
+      displayStream = stream;
+      captureVideo.srcObject = displayStream;
+      try {
+        await new Promise((resolve) => {
+          if (captureVideo.videoWidth) resolve();
+          else captureVideo.addEventListener("loadedmetadata", resolve, { once: true });
+        });
+        await captureVideo.play();
+      } catch (error) {
+        stream.getTracks().forEach((track) => track.stop());
+        displayStream = null;
+        captureVideo.srcObject = null;
+        throw new Error(`Could not preview the selected tab: ${error.message}`);
+      }
+      selectedRegion = null;
+      captureStage.hidden = false;
+      progress.hidden = true;
+      selectionCanvas.style.pointerEvents = "auto";
+      captureControl.disabled = true;
+      captureControl.textContent = "Stop recording";
+      cancelCapture.disabled = false;
+      button.disabled = true;
+      resizeSelectionCanvas();
+      const bounds = displayedVideoBounds();
+      if (bounds) {
+        selectedRegion = { x: 0, y: 0, width: bounds.width, height: bounds.height };
+        drawSelection();
+        showMessage("Recording the full shared frame with audio…");
+        void beginSelectedRecording();
+      } else {
+        showMessage("The shared video is not ready yet. Waiting for it to load…", true);
+      }
+      const stopIfSourceEnds = () => {
+        if (recorder?.state === "recording") stopBrowserRecording();
+        else cancelBrowserCapture("The shared tab ended before recording started.");
+      };
+      stream.getVideoTracks()[0].addEventListener("ended", stopIfSourceEnds, { once: true });
+      stream.getAudioTracks()[0].addEventListener("ended", stopIfSourceEnds, { once: true });
+    }
+
+    async function startSelectedRecording() {
+      if (!selectedRegion || !displayStream) {
+        throw new Error("Select the area to record first.");
+      }
+      const bounds = displayedVideoBounds();
+      const videoX = Math.floor((selectedRegion.x / bounds.width) * captureVideo.videoWidth);
+      const videoY = Math.floor((selectedRegion.y / bounds.height) * captureVideo.videoHeight);
+      const videoWidth = Math.min(
+        captureVideo.videoWidth - videoX,
+        Math.floor((selectedRegion.width / bounds.width) * captureVideo.videoWidth),
+      );
+      const videoHeight = Math.min(
+        captureVideo.videoHeight - videoY,
+        Math.floor((selectedRegion.height / bounds.height) * captureVideo.videoHeight),
+      );
+      if (videoWidth < 2 || videoHeight < 2) throw new Error("Select a larger area of the video.");
+
+      cropCanvas = document.createElement("canvas");
+      cropCanvas.width = videoWidth;
+      cropCanvas.height = videoHeight;
+      cropContext = cropCanvas.getContext("2d");
+      cropStream = cropCanvas.captureStream(30);
+      recordingStream = new MediaStream([
+        ...cropStream.getVideoTracks(),
+        ...displayStream.getAudioTracks().map((track) => track.clone()),
+      ]);
+
+      const mimeType = [
+        "video/webm;codecs=vp9,opus",
+        "video/webm;codecs=vp8,opus",
+      ].find((candidate) => MediaRecorder.isTypeSupported(candidate));
+      try {
+        recorder = new MediaRecorder(recordingStream, {
+          ...(mimeType ? { mimeType } : {}),
+          videoBitsPerSecond: 6000000,
+          audioBitsPerSecond: 192000,
+        });
+      } catch (error) {
+        recordingStream.getTracks().forEach((track) => track.stop());
+        cropStream.getTracks().forEach((track) => track.stop());
+        cropStream = null;
+        recordingStream = null;
+        throw new Error(`Could not create the browser recorder: ${error.message}`);
+      }
+
+      recordingChunks = [];
+      recordingBytes = 0;
+      const activeRecorder = recorder;
+      activeRecorder.addEventListener("dataavailable", (event) => {
+        if (!event.data.size) return;
+        if (recordingBytes + event.data.size > 1024 * 1024 * 1024) {
+          showMessage("Recording reached the clipper app’s 1 GB limit. Stopping and uploading the available video.");
+          stopBrowserRecording();
+          return;
+        }
+        recordingBytes += event.data.size;
+        recordingChunks.push(event.data);
+      });
+      activeRecorder.addEventListener("stop", () => {
+        clearTimeout(stopCaptureTimer);
+        button.disabled = true;
+        button.textContent = "Uploading recording…";
+        showMessage("Recording stopped. Uploading the video to the clipper app…");
+        progress.hidden = false;
+        progressBar.style.width = "45%";
+        drawingCrop = false;
+        cancelAnimationFrame(cropFrame);
+        const recording = new Blob(recordingChunks, { type: activeRecorder.mimeType || "video/webm" });
+        recordingChunks = [];
+        recordingBytes = 0;
+        recordingStream.getTracks().forEach((track) => track.stop());
+        displayStream.getTracks().forEach((track) => track.stop());
+        recordingStream = null;
+        displayStream = null;
+        cropStream = null;
+        cropCanvas = null;
+        cropContext = null;
+        captureVideo.srcObject = null;
+        captureStage.hidden = true;
+        selectionCanvas.style.pointerEvents = "auto";
+        uploadBrowserRecording(recording).catch((error) => {
+          showMessage(error.message, true);
+          button.disabled = false;
+          updateSubmitLabel();
+          progress.hidden = true;
+        });
+      }, { once: true });
+
+      const drawCrop = () => {
+        if (captureVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+          cropContext.drawImage(
+            captureVideo,
+            videoX,
+            videoY,
+            videoWidth,
+            videoHeight,
+            0,
+            0,
+            videoWidth,
+            videoHeight,
+          );
+        }
+        if (drawingCrop) cropFrame = requestAnimationFrame(drawCrop);
+      };
+      drawingCrop = true;
+      drawCrop();
+      try {
+        activeRecorder.start(10000);
+      } catch (error) {
+        drawingCrop = false;
+        cancelAnimationFrame(cropFrame);
+        recorder = null;
+        recordingStream.getTracks().forEach((track) => track.stop());
+        cropStream.getTracks().forEach((track) => track.stop());
+        recordingStream = null;
+        cropStream = null;
+        throw new Error(`Could not start recording: ${error.message}`);
+      }
+      stopCaptureTimer = window.setTimeout(
+        stopBrowserRecording,
+        Number(form.elements.duration.value) * 60 * 1000,
+      );
+      captureControl.textContent = "Stop recording";
+      captureControl.disabled = false;
+      cancelCapture.disabled = true;
+      selectionCanvas.style.pointerEvents = "none";
+      button.disabled = true;
+      progress.hidden = false;
+      progressBar.style.width = "30%";
+      showMessage("Recording the selected area with audio. Stop when ready; recording also stops at the selected duration.");
+    }
+
+    async function beginSelectedRecording() {
+      captureControl.disabled = true;
+      captureControl.textContent = "Starting recording…";
+      try {
+        await startSelectedRecording();
+      } catch (error) {
+        showMessage(error.message, true);
+        captureControl.disabled = !selectedRegion || !displayStream;
+        captureControl.textContent = "Retry recording";
+      }
+    }
+
+    function stopBrowserRecording() {
+      if (!recorder || recorder.state !== "recording") return;
+      closeYoutubePopup();
+      clearTimeout(stopCaptureTimer);
+      button.disabled = true;
+      captureControl.disabled = true;
+      cancelCapture.disabled = true;
+      captureControl.textContent = "Uploading recording…";
+      showMessage("Recording stopped. Uploading the video to the clipper app…");
+      progressBar.style.width = "45%";
+      recorder.stop();
+    }
+
+    function cancelBrowserCapture(message = "Browser capture cancelled.") {
+      if (recorder?.state === "recording") return;
+      closeYoutubePopup();
+      if (displayStream) displayStream.getTracks().forEach((track) => track.stop());
+      displayStream = null;
+      captureVideo.srcObject = null;
+      captureStage.hidden = true;
+      selectedRegion = null;
+      selectionCanvas.style.pointerEvents = "auto";
+      progress.hidden = true;
+      button.disabled = false;
+      updateSubmitLabel();
+      showMessage(message);
+    }
+
+    cancelCapture.addEventListener("click", () => cancelBrowserCapture());
+    captureControl.addEventListener("click", async () => {
+      if (recorder?.state === "recording") {
+        stopBrowserRecording();
+        return;
+      }
+      if (selectedRegion && displayStream) await beginSelectedRecording();
+    });
+
+    async function uploadBrowserRecording(recording) {
+      if (recording.size === 0) throw new Error("The browser recording is empty.");
+      if (recording.size > 1024 * 1024 * 1024) {
+        throw new Error("The recording exceeds the clipper app’s 1 GB upload limit.");
+      }
+
+      const startResponse = await fetch("/api/uploads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: "youtube-live-capture.webm",
+          size: recording.size,
+          clip_count: Number(form.elements.count.value),
+          topic: form.elements.topic.value.trim(),
+          confirm_rights: document.querySelector("#rights").checked,
+          publish_platforms: [...form.querySelectorAll('input[name="publish_platform"]:checked')].map((input) => input.value),
+        }),
+      });
+      const upload = await readJsonResponse(startResponse);
+      if (!startResponse.ok) throw new Error(upload.detail || "Could not start the browser recording upload.");
+
+      for (let offset = 0; offset < recording.size; offset += upload.chunk_size) {
+        const end = Math.min(offset + upload.chunk_size, recording.size);
+        const chunkResponse = await fetch(`/api/uploads/${encodeURIComponent(upload.upload_id)}`, {
+          method: "PUT",
+          headers: { "Content-Range": `bytes ${offset}-${end - 1}/${recording.size}` },
+          body: recording.slice(offset, end),
+        });
+        const chunkResult = await readJsonResponse(chunkResponse);
+        if (!chunkResponse.ok) {
+          throw new Error(chunkResult.detail || "The browser recording upload failed.");
+        }
+        const percent = Math.round((end / recording.size) * 100);
+        showMessage(`Uploading recording: ${percent}%`);
+        progressBar.style.width = `${45 + percent * 0.5}%`;
+      }
+
+      const completeResponse = await fetch(`/api/uploads/${encodeURIComponent(upload.upload_id)}/complete`, {
+        method: "POST",
+      });
+      const job = await readJsonResponse(completeResponse);
+      if (!completeResponse.ok) throw new Error(job.detail || "Could not submit the browser recording.");
+      button.textContent = "Working…";
+      await pollJob(job.id);
+    }
+
     async function restoreActiveJob() {
       try {
         const response = await fetch("/api/jobs/active");
@@ -276,6 +763,36 @@
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (recorder?.state === "recording") {
+        stopBrowserRecording();
+        return;
+      }
+
+      const youtubeUrl = sourceMode === "stream" ? getYoutubeUrl() : null;
+      if (youtubeUrl) {
+        youtubePopup = window.open(
+          youtubeUrl.toString(),
+          "live-clipper-youtube",
+          "popup,width=1100,height=760",
+        );
+        if (!youtubePopup) {
+          showMessage("Your browser blocked the YouTube popup. Allow popups for this app and try again.", true);
+          return;
+        }
+        openedYoutubeUrl = youtubeUrl.toString();
+        button.disabled = true;
+        button.textContent = "Choose YouTube tab to record…";
+        showMessage("Choose the YouTube tab or popup in the browser prompt and enable its audio.");
+        try {
+          await openCapturePicker();
+        } catch (error) {
+          showMessage(error.message, true);
+          button.disabled = false;
+          updateSubmitLabel();
+        }
+        return;
+      }
+
       button.disabled = true;
       button.textContent = "Starting…";
       results.hidden = true;
@@ -295,7 +812,8 @@
               size: file.size,
               clip_count: Number(form.elements.count.value),
               topic: form.elements.topic.value.trim(),
-              confirm_rights: document.querySelector("#rights").checked
+              confirm_rights: document.querySelector("#rights").checked,
+              publish_platforms: [...form.querySelectorAll('input[name="publish_platform"]:checked')].map((input) => input.value)
             })
           });
           const upload = await readJsonResponse(startResponse);
@@ -328,7 +846,8 @@
             duration_seconds: Number(form.elements.duration.value) * 60,
             clip_count: Number(form.elements.count.value),
             topic: form.elements.topic.value.trim(),
-            confirm_rights: document.querySelector("#rights").checked
+            confirm_rights: document.querySelector("#rights").checked,
+            publish_platforms: [...form.querySelectorAll('input[name="publish_platform"]:checked')].map((input) => input.value)
           };
           response = await fetch("/api/jobs", {
             method: "POST",
@@ -355,7 +874,14 @@
       }
     });
 
-    restoreActiveJob();
+    if (jobFromQuery) {
+      button.disabled = true;
+      button.textContent = "Working…";
+      progress.hidden = false;
+      pollJob(jobFromQuery);
+    } else {
+      restoreActiveJob();
+    }
   </script>
 </body>
 </html>

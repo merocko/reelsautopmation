@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -11,6 +12,7 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import BaseModel, Field
 
@@ -77,16 +79,49 @@ def get_video_duration(path: Path) -> float:
             "-v",
             "error",
             "-show_entries",
-            "format=duration",
+            "format=duration:stream=duration",
             "-of",
             "json",
             str(path),
         ]
     )
-    duration = float(json.loads(result.stdout)["format"]["duration"])
-    if not math.isfinite(duration) or duration <= 0:
-        raise ValueError(f"Could not determine a valid duration for {path}")
-    return duration
+    metadata = json.loads(result.stdout)
+    durations = [
+        float(value)
+        for value in [
+            metadata.get("format", {}).get("duration"),
+            *(stream.get("duration") for stream in metadata.get("streams", [])),
+        ]
+        if value not in (None, "N/A")
+    ]
+    valid_durations = [value for value in durations if math.isfinite(value) and value > 0]
+    if valid_durations:
+        return max(valid_durations)
+
+    progress = _run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostats",
+            "-progress",
+            "pipe:1",
+            "-i",
+            str(path),
+            "-map",
+            "0:v:0",
+            "-f",
+            "null",
+            "-",
+        ]
+    )
+    timestamps = re.findall(r"^out_time_us=(\d+)$", progress.stdout, re.MULTILINE)
+    if timestamps:
+        duration = int(timestamps[-1]) / 1_000_000
+        if math.isfinite(duration) and duration > 0:
+            return duration
+    raise ValueError(f"Could not determine a valid duration for {path}")
 
 
 def select_highlights(
@@ -227,15 +262,54 @@ def _analyze_video(
             "timestamps beyond the video. Prioritize a clear beginning and payoff. "
             f"Viewer topic or preference: {topic or 'general highlights'}."
         )
-        response = client.models.generate_content(
-            model=model,
-            contents=[uploaded, prompt],
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=HighlightAnalysis,
-                temperature=0.2,
-            ),
-        )
+        model_candidates = [model]
+        for fallback in os.getenv(
+            "GEMINI_FALLBACK_MODELS",
+            "gemini-3.8-flash",
+        ).split(","):
+            fallback = fallback.strip()
+            if fallback and fallback not in model_candidates:
+                model_candidates.append(fallback)
+
+        last_error: genai_errors.APIError | None = None
+        for candidate in model_candidates:
+            for attempt in range(3):
+                try:
+                    response = client.models.generate_content(
+                        model=candidate,
+                        contents=[uploaded, prompt],
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            response_schema=HighlightAnalysis,
+                            temperature=0.2,
+                        ),
+                    )
+                    break
+                except genai_errors.APIError as error:
+                    last_error = error
+                    detail = str(error).upper()
+                    is_retryable = any(
+                        marker in detail
+                        for marker in (
+                            "404",
+                            "NOT_FOUND",
+                            "503",
+                            "UNAVAILABLE",
+                            "429",
+                            "RESOURCE_EXHAUSTED",
+                        )
+                    )
+                    if not is_retryable:
+                        raise
+                    if attempt < 2:
+                        time.sleep(2 ** (attempt + 1))
+            else:
+                continue
+            break
+        else:
+            if last_error is not None:
+                raise last_error
+            raise RuntimeError("Gemini returned no highlight analysis response.")
         parsed = response.parsed
         if isinstance(parsed, HighlightAnalysis):
             return parsed.highlights
