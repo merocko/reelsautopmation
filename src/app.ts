@@ -166,6 +166,7 @@ function jobResponse(job: Job) {
 }
 
 function updateJob(jobId: string, state: string, message: string): void {
+  console.log(`[job ${jobId}] ${state}: ${message}`);
   const job = jobs.get(jobId);
   if (job) {
     job.state = state;
@@ -274,13 +275,18 @@ async function enqueueJob(
     effectiveSource = sourcePath;
   }
 
-  void runJob(jobId, options, effectiveSource, params.captureDuration).catch((error) => {
-    const detail = error instanceof Error ? error.message : String(error);
-    console.error(`Unexpected clip job failure ${jobId}:`, error);
-    job.state = "failed";
-    job.message = "The clip job failed unexpectedly.";
-    job.error = detail;
-  });
+  if (isServerless) {
+    // Serverless runtimes (e.g. Netlify Functions) freeze background tasks as soon as the HTTP response is sent.
+    await runJob(jobId, options, effectiveSource, params.captureDuration);
+  } else {
+    void runJob(jobId, options, effectiveSource, params.captureDuration).catch((error) => {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Unexpected clip job failure ${jobId}:`, error);
+      job.state = "failed";
+      job.message = "The clip job failed unexpectedly.";
+      job.error = detail;
+    });
+  }
 
   return jobResponse(job);
 }

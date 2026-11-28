@@ -328,7 +328,10 @@
     async function readJsonResponse(response) {
       if (!response.headers.get("content-type")?.includes("application/json")) {
         if (response.status === 413) {
-          throw new Error("The Codespaces tunnel rejected a chunk as too large. Recording will retry with smaller chunks; if this continues, shorten the capture duration.");
+          throw new Error("The tunnel or serverless gateway rejected a chunk as too large. Shorten the video or capture duration and try again.");
+        }
+        if (response.status === 504) {
+          throw new Error("The serverless function timed out while processing this video (Netlify standard functions limit requests to 10–26s). Try a shorter video or run the Node.js server directly.");
         }
         throw new Error(`Expected a JSON response but received HTTP ${response.status}. Check the app connection and sign-in.`);
       }
@@ -375,25 +378,31 @@
       }
     }
 
+    async function handleJobResult(job) {
+      showMessage(job.error || job.message, job.state === "failed");
+      progressBar.style.width = progressWidths[job.state] || "10%";
+      await syncJobToFirestore(job);
+      if (job.state === "completed") {
+        button.disabled = false;
+        button.textContent = "Create another job";
+        renderClips(job.clips);
+        return true;
+      }
+      if (job.state === "failed") {
+        button.disabled = false;
+        button.textContent = "Try again";
+        return true;
+      }
+      return false;
+    }
+
     async function pollJob(jobId) {
       try {
         const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
         const job = await readJsonResponse(response);
         if (!response.ok) throw new Error(job.detail || "Could not read job status.");
-        showMessage(job.error || job.message, job.state === "failed");
-        progressBar.style.width = progressWidths[job.state] || "10%";
-        void syncJobToFirestore(job);
-        if (job.state === "completed") {
-          button.disabled = false;
-          button.textContent = "Create another job";
-          renderClips(job.clips);
-          return;
-        }
-        if (job.state === "failed") {
-          button.disabled = false;
-          button.textContent = "Try again";
-          return;
-        }
+        const finished = await handleJobResult(job);
+        if (finished) return;
         window.setTimeout(() => pollJob(jobId), 2000);
       } catch (error) {
         showMessage(error.message, true);
@@ -806,7 +815,8 @@
         }).catch((err) => console.warn("Firestore create failed:", err));
       }
       button.textContent = "Working…";
-      await pollJob(job.id);
+      const finished = await handleJobResult(job);
+      if (!finished) await pollJob(job.id);
     }
 
     async function restoreActiveJob() {
@@ -941,7 +951,8 @@
           }).catch((err) => console.warn("Firestore create failed:", err));
         }
         button.textContent = "Working…";
-        await pollJob(job.id);
+        const finished = await handleJobResult(job);
+        if (!finished) await pollJob(job.id);
       } catch (error) {
         if (uploadId) {
           const cancelResponse = await fetch(`/api/uploads/${encodeURIComponent(uploadId)}`, {

@@ -9,6 +9,7 @@ import {
   createUserContent,
   FileState,
   GoogleGenAI,
+  ThinkingLevel,
   Type,
 } from "@google/genai";
 import { z } from "zod";
@@ -177,15 +178,19 @@ function probeWithFfmpegStderr(ffmpegBin: string, filePath: string): Promise<num
 
 export async function getVideoDuration(filePath: string): Promise<number> {
   try {
-    const result = await runCommand("ffprobe", [
-      "-v",
-      "error",
-      "-show_entries",
-      "format=duration:stream=duration",
-      "-of",
-      "json",
-      filePath,
-    ]);
+    const result = await runCommand(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration:stream=duration",
+        "-of",
+        "json",
+        filePath,
+      ],
+      30_000,
+    );
 
     const metadata = JSON.parse(result.stdout) as {
       format?: { duration?: string | number };
@@ -215,21 +220,25 @@ export async function getVideoDuration(filePath: string): Promise<number> {
     return headerDuration;
   }
 
-  const progress = await runCommand(ffmpegBin, [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-nostats",
-    "-progress",
-    "pipe:1",
-    "-i",
-    filePath,
-    "-map",
-    "0:v:0",
-    "-f",
-    "null",
-    "-",
-  ]);
+  const progress = await runCommand(
+    ffmpegBin,
+    [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-nostats",
+      "-progress",
+      "pipe:1",
+      "-i",
+      filePath,
+      "-map",
+      "0:v:0",
+      "-f",
+      "null",
+      "-",
+    ],
+    120_000,
+  );
 
   const matches = [...progress.stdout.matchAll(/^out_time_us=(\d+)$/gm)];
   if (matches.length > 0) {
@@ -409,11 +418,13 @@ async function analyzeVideo(
     model: string;
     minClipDuration: number;
     maxClipDuration: number;
+    statusCallback?: (state: string, message: string) => void;
   },
 ): Promise<Highlight[]> {
   const ext = path.extname(filePath).toLowerCase();
   const mimeType = VIDEO_MIME_TYPES[ext] ?? "video/mp4";
 
+  options.statusCallback?.("analyzing", "Uploading video to Gemini for highlight analysis.");
   let uploaded = await ai.files.upload({
     file: filePath,
     config: { mimeType },
@@ -421,6 +432,7 @@ async function analyzeVideo(
 
   try {
     const deadline = Date.now() + 180_000;
+    let notifiedProcessing = false;
     while (true) {
       const state = uploaded.state;
       if (!state || state === FileState.ACTIVE) {
@@ -430,6 +442,10 @@ async function analyzeVideo(
         throw new Error(
           `Gemini could not process the uploaded video ${path.basename(filePath)}.`,
         );
+      }
+      if (!notifiedProcessing) {
+        notifiedProcessing = true;
+        options.statusCallback?.("analyzing", "Waiting for Gemini to finish processing the video.");
       }
       if (Date.now() >= deadline) {
         throw new Error("Timed out waiting for Gemini to process the video.");
@@ -445,6 +461,7 @@ async function analyzeVideo(
       throw new Error("Uploaded Gemini file is missing a URI.");
     }
 
+    options.statusCallback?.("analyzing", "Identifying highlight moments with Gemini.");
     const prompt =
       "Find distinct, self-contained, engaging moments suitable for vertical short-form " +
       "videos. Use timestamps in seconds from the start of the supplied video. Return " +
@@ -470,45 +487,49 @@ async function analyzeVideo(
       let succeeded = false;
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
+          const config: Record<string, unknown> = {
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                highlights: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      start: {
+                        type: Type.NUMBER,
+                        description:
+                          "Start time in seconds from the beginning of the video",
+                      },
+                      end: {
+                        type: Type.NUMBER,
+                        description:
+                          "End time in seconds from the beginning of the video",
+                      },
+                      score: { type: Type.INTEGER },
+                      hook: { type: Type.STRING },
+                      reason: { type: Type.STRING },
+                      title: { type: Type.STRING },
+                      hashtags: {
+                        type: Type.ARRAY,
+                        items: { type: Type.STRING },
+                      },
+                    },
+                    required: ["start", "end", "score", "hook", "reason", "title"],
+                  },
+                },
+              },
+              required: ["highlights"],
+            },
+          };
+          if (candidate.startsWith("gemini-4-") || candidate.startsWith("gemini-3")) {
+            config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+          }
           const response = await ai.models.generateContent({
             model: candidate,
             contents: createUserContent([videoPart, prompt]),
-            config: {
-              responseMimeType: "application/json",
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  highlights: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        start: {
-                          type: Type.NUMBER,
-                          description:
-                            "Start time in seconds from the beginning of the video",
-                        },
-                        end: {
-                          type: Type.NUMBER,
-                          description:
-                            "End time in seconds from the beginning of the video",
-                        },
-                        score: { type: Type.INTEGER },
-                        hook: { type: Type.STRING },
-                        reason: { type: Type.STRING },
-                        title: { type: Type.STRING },
-                        hashtags: {
-                          type: Type.ARRAY,
-                          items: { type: Type.STRING },
-                        },
-                      },
-                      required: ["start", "end", "score", "hook", "reason", "title"],
-                    },
-                  },
-                },
-                required: ["highlights"],
-              },
-            },
+            config,
           });
           responseText = response.text;
           succeeded = true;
@@ -578,7 +599,7 @@ async function renderClip(
     "-movflags",
     "+faststart",
     destination,
-  ]);
+  ], 300_000);
 }
 
 export interface ClipMetadata {
@@ -667,6 +688,7 @@ export async function makeReels(options: MakeReelsOptions): Promise<ClipMetadata
       model,
       minClipDuration,
       maxClipDuration,
+      statusCallback,
     });
 
     const highlights = selectHighlights(candidates, {
